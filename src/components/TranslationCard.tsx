@@ -6,6 +6,7 @@ interface TranslationCardProps {
   speaker?: string | null;
   style: OverlayStyle;
   compact?: boolean;
+  replaceInPlace?: boolean;
   badgeText?: string;
   className?: string;
 }
@@ -28,25 +29,35 @@ export function TranslationCard({
   speaker,
   style,
   compact = false,
+  replaceInPlace = false,
   badgeText,
   className = "",
 }: TranslationCardProps) {
-  const bgAlpha = Math.max(0, Math.min(0.95, style.opacity));
-  const accentGlow = hexToRgba(style.accent_color, 0.35);
+  // In AR replacement mode, keep background opaque enough so original foreign text does not bleed through
+  const bgAlpha = replaceInPlace
+    ? Math.max(0.88, Math.min(0.96, style.opacity + 0.12))
+    : Math.max(0, Math.min(0.95, style.opacity));
+  const accentGlow = hexToRgba(style.accent_color, 0.3);
   const accentBorder = hexToRgba(style.accent_color, 0.45);
 
   return (
     <div
       className={`animate-card-in rounded-xl border transition-all duration-200 ${
-        compact ? "px-3 py-1.5" : "px-5 py-3.5"
+        replaceInPlace
+          ? "px-2.5 py-1.5"
+          : compact
+          ? "px-3 py-1.5"
+          : "px-5 py-3.5"
       } ${className}`}
       style={{
-        backgroundColor: `rgba(11, 14, 22, ${bgAlpha})`,
+        backgroundColor: `rgba(9, 12, 20, ${bgAlpha})`,
         backdropFilter: style.blur_px > 0 ? `blur(${style.blur_px}px)` : "none",
         WebkitBackdropFilter: style.blur_px > 0 ? `blur(${style.blur_px}px)` : "none",
-        borderColor: "rgba(255, 255, 255, 0.13)",
-        boxShadow: `0 12px 32px -8px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255,255,255,0.03), 0 0 22px -10px ${accentGlow}`,
-        maxWidth: `${style.max_width_px}px`,
+        borderColor: replaceInPlace ? accentBorder : "rgba(255, 255, 255, 0.13)",
+        boxShadow: replaceInPlace
+          ? `0 6px 20px -4px rgba(0, 0, 0, 0.78), 0 0 14px -6px ${accentGlow}`
+          : `0 12px 32px -8px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255,255,255,0.03), 0 0 22px -10px ${accentGlow}`,
+        maxWidth: replaceInPlace ? "100%" : `${style.max_width_px}px`,
       }}
     >
       {(speaker || badgeText) && (
@@ -73,7 +84,13 @@ export function TranslationCard({
       <p
         className="m-0 leading-snug font-medium text-slate-50 whitespace-pre-wrap break-words"
         style={{
-          fontSize: `${compact ? Math.max(12, style.font_size - 2) : style.font_size}px`,
+          fontSize: `${
+            replaceInPlace
+              ? Math.max(12, Math.min(style.font_size, 15))
+              : compact
+              ? Math.max(12, style.font_size - 2)
+              : style.font_size
+          }px`,
           textShadow: style.text_shadow
             ? "0 1px 4px rgba(0,0,0,0.9), 0 0 10px rgba(0,0,0,0.6)"
             : "none",
@@ -82,7 +99,7 @@ export function TranslationCard({
         {translated}
       </p>
 
-      {style.show_original && original && (
+      {style.show_original && original && !replaceInPlace && (
         <p
           className="mt-1.5 mb-0 border-t border-white/10 pt-1 text-xs leading-snug text-slate-400 whitespace-pre-wrap break-words"
           style={{

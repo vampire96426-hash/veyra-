@@ -6,7 +6,7 @@ mod translator;
 mod updater;
 mod worker;
 
-use crate::capture::list_windows as win_list_windows;
+use crate::capture::{exclude_window_from_capture, list_windows as win_list_windows};
 use crate::models::{
     AppSettings, DownloadedUpdate, GameProfile, HistoryItem, PipelineStatus, TranslatedBlock,
     UpdateCheckResult, WindowInfo,
@@ -17,13 +17,15 @@ use crate::worker::{
     run_capture_cycle, spawn_capture_worker, sync_overlay_window_bounds, translate_and_record,
     AppState, RuntimeState,
 };
+use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use tauri::{
-    menu::{Menu, MenuItem},
-    tray::TrayIconBuilder,
+    image::Image,
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, State,
 };
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 #[tauri::command]
 fn get_app_version() -> String {
@@ -183,6 +185,7 @@ fn set_overlay_interactive(
         if interactive {
             sync_overlay_window_bounds(&app, target_hwnd);
             let _ = overlay.show();
+            let _ = overlay.set_focus();
         }
         let _ = overlay.set_ignore_cursor_events(!interactive);
     }
@@ -292,6 +295,14 @@ fn install_update(app: AppHandle, installer_path: String) -> Result<(), String> 
     updater::launch_verified_installer(&app, &installer_path)
 }
 
+fn show_dashboard_window(app: &AppHandle) {
+    if let Some(dash) = app.get_webview_window("dashboard") {
+        let _ = dash.unminimize();
+        let _ = dash.show();
+        let _ = dash.set_focus();
+    }
+}
+
 fn toggle_capture_action(app: &AppHandle, state: &Arc<AppState>) {
     let next = !state.runtime.lock().map(|r| r.is_running).unwrap_or(false);
     let target_hwnd = if let Ok(mut rt) = state.runtime.lock() {
@@ -328,8 +339,28 @@ fn toggle_interactive_action(app: &AppHandle, state: &Arc<AppState>) {
         if next_interactive {
             sync_overlay_window_bounds(app, target_hwnd);
             let _ = overlay.show();
+            let _ = overlay.set_focus();
         }
         let _ = overlay.set_ignore_cursor_events(!next_interactive);
+    }
+    let _ = app.emit("pipeline-status", state.snapshot_status());
+}
+
+fn toggle_overlay_action(app: &AppHandle, state: &Arc<AppState>) {
+    let (next_visible, target_hwnd, interactive) = if let Ok(mut rt) = state.runtime.lock() {
+        rt.overlay_visible = !rt.overlay_visible;
+        (rt.overlay_visible, rt.target_hwnd, rt.interactive_mode)
+    } else {
+        (false, None, false)
+    };
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        if next_visible {
+            sync_overlay_window_bounds(app, target_hwnd);
+            let _ = overlay.set_ignore_cursor_events(!interactive);
+            let _ = overlay.show();
+        } else {
+            let _ = overlay.hide();
+        }
     }
     let _ = app.emit("pipeline-status", state.snapshot_status());
 }
@@ -339,8 +370,7 @@ fn toggle_dashboard_action(app: &AppHandle) {
         if dash.is_visible().unwrap_or(false) {
             let _ = dash.hide();
         } else {
-            let _ = dash.show();
-            let _ = dash.set_focus();
+            show_dashboard_window(app);
         }
     }
 }
@@ -366,42 +396,110 @@ pub fn run() {
 
             if let Some(overlay) = app.get_webview_window("overlay") {
                 let _ = overlay.set_ignore_cursor_events(true);
+                #[cfg(windows)]
+                if let Ok(hwnd) = overlay.hwnd() {
+                    exclude_window_from_capture(hwnd.0 as isize);
+                }
             }
 
+            // Rich, polished Windows system tray with crisp transparent icon
             let show_item =
                 MenuItem::with_id(app, "show_dash", "Открыть панель Veyra", true, None::<&str>)?;
-            let toggle_item = MenuItem::with_id(
+            let toggle_cap_item = MenuItem::with_id(
                 app,
                 "toggle_cap",
-                "Старт / Стоп захвата (Alt+T)",
+                "Старт / Пауза перевода (Alt+T)",
                 true,
                 None::<&str>,
             )?;
-            let quit_item = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
-            let tray_menu = Menu::with_items(app, &[&show_item, &toggle_item, &quit_item])?;
+            let lens_item = MenuItem::with_id(
+                app,
+                "lens_cap",
+                "Линза под курсором (Alt+L)",
+                true,
+                None::<&str>,
+            )?;
+            let zones_item = MenuItem::with_id(
+                app,
+                "toggle_zones",
+                "Настроить рамки поверх игры (Alt+I)",
+                true,
+                None::<&str>,
+            )?;
+            let overlay_item = MenuItem::with_id(
+                app,
+                "toggle_overlay",
+                "Показать / скрыть оверлей",
+                true,
+                None::<&str>,
+            )?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Выход из Veyra", true, None::<&str>)?;
+
+            let tray_menu = Menu::with_items(
+                app,
+                &[
+                    &show_item,
+                    &toggle_cap_item,
+                    &lens_item,
+                    &zones_item,
+                    &overlay_item,
+                    &sep,
+                    &quit_item,
+                ],
+            )?;
 
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&tray_menu)
-                .tooltip("Veyra — Универсальный игровой переводчик");
-            if let Some(icon) = app.default_window_icon() {
+                .show_menu_on_left_click(false)
+                .tooltip("Veyra — Игровой оверлей-переводчик");
+
+            if let Ok(tray_img) = Image::from_bytes(include_bytes!("../icons/tray-icon.png")) {
+                tray_builder = tray_builder.icon(tray_img);
+            } else if let Some(icon) = app.default_window_icon() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
+
             tray_builder
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_dashboard_window(tray.app_handle());
+                    }
+                })
                 .on_menu_event(|app_handle, event| {
                     let state = app_handle.state::<Arc<AppState>>();
                     match event.id.as_ref() {
-                        "show_dash" => {
-                            if let Some(w) = app_handle.get_webview_window("dashboard") {
-                                let _ = w.show();
-                                let _ = w.set_focus();
-                            }
-                        }
+                        "show_dash" => show_dashboard_window(app_handle),
                         "toggle_cap" => toggle_capture_action(app_handle, state.inner()),
+                        "lens_cap" => {
+                            let h = app_handle.clone();
+                            let st = state.inner().clone();
+                            tauri::async_runtime::spawn(async move {
+                                if let Some(overlay) = h.get_webview_window("overlay") {
+                                    sync_overlay_window_bounds(&h, None);
+                                    let _ = overlay.set_ignore_cursor_events(true);
+                                    let _ = overlay.show();
+                                }
+                                let _ = run_capture_cycle(&h, &st, true).await;
+                            });
+                        }
+                        "toggle_zones" => toggle_interactive_action(app_handle, state.inner()),
+                        "toggle_overlay" => toggle_overlay_action(app_handle, state.inner()),
                         "quit" => app_handle.exit(0),
                         _ => {}
                     }
                 })
                 .build(app)?;
+
+            let sc_alt_t = Shortcut::from_str("Alt+T").ok();
+            let sc_alt_l = Shortcut::from_str("Alt+L").ok();
+            let sc_alt_i = Shortcut::from_str("Alt+I").ok();
+            let sc_ctrl_shift_t = Shortcut::from_str("Ctrl+Shift+T").ok();
 
             let shortcut_state = app_state.clone();
             app.handle().plugin(
@@ -410,23 +508,23 @@ pub fn run() {
                         if event.state() != ShortcutState::Pressed {
                             return;
                         }
-                        let s = shortcut.to_string().to_lowercase();
-                        if s.contains("alt") && s.ends_with("keyt") {
+                        let id = shortcut.id();
+                        if sc_alt_t.map(|s| s.id() == id).unwrap_or(false) {
                             toggle_capture_action(app_handle, &shortcut_state);
-                        } else if s.contains("alt") && s.ends_with("keyi") {
+                        } else if sc_alt_i.map(|s| s.id() == id).unwrap_or(false) {
                             toggle_interactive_action(app_handle, &shortcut_state);
-                        } else if s.contains("alt") && s.ends_with("keyl") {
+                        } else if sc_alt_l.map(|s| s.id() == id).unwrap_or(false) {
                             let h = app_handle.clone();
                             let st = shortcut_state.clone();
                             tauri::async_runtime::spawn(async move {
                                 if let Some(overlay) = h.get_webview_window("overlay") {
+                                    sync_overlay_window_bounds(&h, None);
                                     let _ = overlay.set_ignore_cursor_events(true);
                                     let _ = overlay.show();
                                 }
                                 let _ = run_capture_cycle(&h, &st, true).await;
                             });
-                        } else if s.contains("control") && s.contains("shift") && s.ends_with("keyt")
-                        {
+                        } else if sc_ctrl_shift_t.map(|s| s.id() == id).unwrap_or(false) {
                             toggle_dashboard_action(app_handle);
                         }
                     })

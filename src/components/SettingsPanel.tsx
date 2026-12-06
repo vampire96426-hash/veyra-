@@ -94,28 +94,28 @@ export function SettingsPanel({ settings, onSaveSettings }: SettingsPanelProps) 
             >
               <optgroup label="Бесплатные (работают сразу, без ключей)">
                 <option value="smart_auto">
-                  ★ Умный Авто-каскад (Google → Bing → Яндекс → Lingva)
+                  ★ Умный Авто-режим (Автоматический подбор движка)
                 </option>
-                <option value="yandex_free">Яндекс Переводчик (Бесплатно)</option>
-                <option value="google_free">Google Translate (Бесплатно)</option>
-                <option value="bing_free">Microsoft Bing / Edge (Бесплатно, топ для JP/EN)</option>
-                <option value="lingva_free">Lingva Translate (Open-Source зеркало)</option>
-                <option value="my_memory">MyMemory (Резервный бесплатный)</option>
+                <option value="yandex_free">Яндекс Переводчик</option>
+                <option value="google_free">Google Translate</option>
+                <option value="bing_free">Microsoft Translator</option>
+                <option value="lingva_free">Lingva Translate</option>
+                <option value="my_memory">MyMemory</option>
               </optgroup>
               <optgroup label="Нейросети с контекстом диалогов и API">
-                <option value="gemini">Gemini Flash (Контекст сюжета + авто-подстраховка)</option>
+                <option value="gemini">Gemini Flash (Контекстный перевод)</option>
                 <option value="open_ai_compatible">
-                  OpenAI-совместимый (OpenRouter / DeepSeek / LM Studio)
+                  OpenAI-совместимый API (OpenRouter / DeepSeek / LM Studio)
                 </option>
-                <option value="deep_l">DeepL API (Высокая точность)</option>
-                <option value="ollama">Ollama (100% локально офлайн на своём ПК)</option>
-                <option value="libre_translate">LibreTranslate (Локальный сервер)</option>
+                <option value="deep_l">DeepL API</option>
+                <option value="ollama">Ollama (Локально на ПК)</option>
+                <option value="libre_translate">LibreTranslate (Свой сервер)</option>
               </optgroup>
             </select>
           </label>
 
           <p className="m-0 rounded-xl border border-white/8 bg-slate-950/50 px-3 py-2 text-[11px] leading-relaxed text-slate-400">
-            Если выбранный движок временно недоступен или отклоняет нестандартный игровой сленг и диалоги, Veyra незаметно подхватывает перевод через резервный каскад.
+            Умный авто-режим автоматически подбирает доступный движок перевода, чтобы игровой текст и диалоги переводились без задержек и сбоев.
           </p>
 
           {needsApiKey && (

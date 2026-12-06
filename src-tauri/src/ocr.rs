@@ -10,6 +10,140 @@ pub struct OcrLineBox {
     pub height: f64,
 }
 
+fn contains_cyrillic(s: &str) -> bool {
+    s.chars()
+        .any(|c| ('\u{0400}'..='\u{04FF}').contains(&c))
+}
+
+fn contains_cjk_or_hangul(s: &str) -> bool {
+    s.chars().any(|c| {
+        ('\u{3040}'..='\u{30FF}').contains(&c) // Hiragana + Katakana
+            || ('\u{4E00}'..='\u{9FFF}').contains(&c) // CJK Unified Ideographs
+            || ('\u{AC00}'..='\u{D7AF}').contains(&c) // Hangul
+    })
+}
+
+/// Detects corrupted OCR artifacts where Cyrillic or UI icons were misread by an English OCR model
+/// (e.g. "6b1CTPb1i", "CTaoT", "KJI1toaei").
+fn looks_like_ocr_gibberish(s: &str) -> bool {
+    let words: Vec<&str> = s.split_whitespace().collect();
+    if words.is_empty() {
+        return true;
+    }
+
+    let mut suspicious_words = 0usize;
+    let mut alpha_words = 0usize;
+
+    for w in &words {
+        let trimmed = w.trim_matches(|c: char| !c.is_alphanumeric());
+        if trimmed.chars().count() < 2 {
+            continue;
+        }
+        let has_alpha = trimmed.chars().any(|c| c.is_alphabetic());
+        if !has_alpha {
+            continue;
+        }
+        alpha_words += 1;
+
+        let has_digit = trimmed.chars().any(|c| c.is_ascii_digit());
+        let upper_inside = trimmed
+            .chars()
+            .skip(1)
+            .filter(|c| c.is_ascii_uppercase())
+            .count();
+        let lower_count = trimmed.chars().filter(|c| c.is_ascii_lowercase()).count();
+
+        // Digits embedded inside a word (e.g. "6b1CTPb1i") or weird mixed internal capitals ("CTaoT")
+        if (has_digit && lower_count > 0) || (upper_inside > 0 && lower_count > 0 && upper_inside >= lower_count) {
+            suspicious_words += 1;
+        }
+    }
+
+    if alpha_words == 0 {
+        return true;
+    }
+
+    // Reject if >= half of alphabetic words look like OCR noise
+    suspicious_words * 2 >= alpha_words && suspicious_words >= 1
+}
+
+/// Filters out OS numbers, already-translated Russian UI, and OCR noise.
+pub fn is_meaningful_game_text(text: &str, source_lang: &str, target_lang: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.chars().count() < 3 {
+        return false;
+    }
+
+    // Never re-translate text that is already in Cyrillic when target is Russian/Ukrainian
+    if (target_lang.starts_with("ru") || target_lang.starts_with("uk")) && contains_cyrillic(trimmed)
+    {
+        return false;
+    }
+
+    let sl = source_lang.to_lowercase();
+    if sl.starts_with("ja") || sl.starts_with("zh") || sl.starts_with("ko") {
+        return contains_cjk_or_hangul(trimmed);
+    }
+
+    let ascii_letters = trimmed.chars().filter(|c| c.is_ascii_alphabetic()).count();
+    let total_non_ws = trimmed.chars().filter(|c| !c.is_whitespace()).count();
+    if total_non_ws == 0 || ascii_letters < 2 {
+        return false;
+    }
+    if (ascii_letters as f64 / total_non_ws as f64) < 0.45 {
+        return false;
+    }
+
+    if sl.starts_with("en") && looks_like_ocr_gibberish(trimmed) {
+        return false;
+    }
+
+    true
+}
+
+/// Merges vertically adjacent OCR lines that belong to the same paragraph/tooltip
+/// so AR mode renders clean unified blocks instead of overlapping per-line pills.
+pub fn merge_ar_lines(mut lines: Vec<OcrLineBox>) -> Vec<OcrLineBox> {
+    if lines.len() <= 1 {
+        return lines;
+    }
+    lines.sort_by(|a, b| {
+        a.y.partial_cmp(&b.y)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal))
+    });
+
+    let mut merged: Vec<OcrLineBox> = Vec::with_capacity(lines.len());
+    for line in lines {
+        if let Some(prev) = merged.last_mut() {
+            let prev_bottom = prev.y + prev.height;
+            let gap_y = line.y - prev_bottom;
+            let avg_h = (prev.height + line.height) * 0.5;
+
+            let horiz_overlap = line.x < (prev.x + prev.width + 0.06)
+                && (line.x + line.width) > (prev.x - 0.06);
+            let close_left = (line.x - prev.x).abs() < 0.08;
+
+            if gap_y >= -avg_h * 0.35 && gap_y <= avg_h * 1.15 && (horiz_overlap || close_left) {
+                let new_x = prev.x.min(line.x);
+                let new_y = prev.y.min(line.y);
+                let new_right = (prev.x + prev.width).max(line.x + line.width);
+                let new_bottom = prev_bottom.max(line.y + line.height);
+
+                prev.text.push(' ');
+                prev.text.push_str(&line.text);
+                prev.x = new_x;
+                prev.y = new_y;
+                prev.width = (new_right - new_x).clamp(0.02, 1.0);
+                prev.height = (new_bottom - new_y).clamp(0.02, 1.0);
+                continue;
+            }
+        }
+        merged.push(line);
+    }
+    merged
+}
+
 #[cfg(windows)]
 pub fn recognize_frame(frame: &CapturedFrame, lang_tag: &str) -> Result<Vec<OcrLineBox>, String> {
     use windows::core::HSTRING;
@@ -123,4 +257,41 @@ pub fn recognize_frame(frame: &CapturedFrame, lang_tag: &str) -> Result<Vec<OcrL
 #[cfg(not(windows))]
 pub fn recognize_frame(_frame: &CapturedFrame, _lang_tag: &str) -> Result<Vec<OcrLineBox>, String> {
     Err("WinRT OCR is only available on Windows".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filters_cyrillic_and_ocr_gibberish() {
+        assert!(!is_meaningful_game_text("Привет мир", "en-US", "ru"));
+        assert!(!is_meaningful_game_text("6b1CTPb1i CTaoT", "en-US", "ru"));
+        assert!(!is_meaningful_game_text("604 КБ", "en-US", "ru"));
+        assert!(is_meaningful_game_text("Press [E] to open chest", "en-US", "ru"));
+        assert!(is_meaningful_game_text("エル・プサイ・コングルゥ", "ja", "ru"));
+    }
+
+    #[test]
+    fn merges_adjacent_ar_lines() {
+        let lines = vec![
+            OcrLineBox {
+                text: "Ancient Sword".into(),
+                x: 0.1,
+                y: 0.2,
+                width: 0.2,
+                height: 0.04,
+            },
+            OcrLineBox {
+                text: "Deals +15 fire damage".into(),
+                x: 0.1,
+                y: 0.25,
+                width: 0.28,
+                height: 0.04,
+            },
+        ];
+        let merged = merge_ar_lines(lines);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].text, "Ancient Sword Deals +15 fire damage");
+    }
 }

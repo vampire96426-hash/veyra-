@@ -1,18 +1,18 @@
 use crate::capture::{
-    capture_screen_region, frame_diff_ratio, get_cursor_pos, get_foreground_window_info,
-    get_primary_screen_size, get_window_rect_by_hwnd,
+    capture_screen_region, exclude_window_from_capture, frame_diff_ratio, get_cursor_pos,
+    get_foreground_window_info, get_primary_screen_size, get_window_rect_by_hwnd,
 };
 use crate::models::{
     AppSettings, DisplayMode, GameProfile, PipelineStatus, TranslatedBlock,
     TranslationBatchEvent, WindowInfo,
 };
-use crate::ocr::recognize_frame;
+use crate::ocr::{is_meaningful_game_text, merge_ar_lines, recognize_frame};
 use crate::storage::Storage;
 use crate::translator::TranslatorClient;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
 
 pub struct RuntimeState {
     pub is_running: bool,
@@ -102,7 +102,6 @@ pub fn spawn_capture_worker(app: AppHandle, state: Arc<AppState>) {
                 (running, poll, settings.auto_detect_game)
             };
 
-            // Periodically detect active foreground app/game even when idle
             if auto_detect && tick % 4 == 0 {
                 if let Some(fg) = get_foreground_window_info() {
                     let changed = if let Ok(mut rt) = state.runtime.lock() {
@@ -222,7 +221,7 @@ pub async fn run_capture_cycle(
             let mut rt = state.runtime.lock().map_err(|e| e.to_string())?;
             let prev = rt.last_frames.get(&roi.id);
             let ratio = prev.map(|p| frame_diff_ratio(p, &frame.bgra)).unwrap_or(1.0);
-            if ratio >= 0.004 {
+            if ratio >= 0.006 {
                 rt.last_frames.insert(roi.id.clone(), frame.bgra.clone());
                 true
             } else {
@@ -246,13 +245,18 @@ pub async fn run_capture_cycle(
             frame
         };
 
-        let ocr_lines = recognize_frame(&final_frame, &profile.source_lang)?;
-        if ocr_lines.is_empty() {
+        let raw_lines = recognize_frame(&final_frame, &profile.source_lang)?;
+        let valid_lines: Vec<_> = raw_lines
+            .into_iter()
+            .filter(|l| is_meaningful_game_text(&l.text, &profile.source_lang, &profile.target_lang))
+            .collect();
+
+        if valid_lines.is_empty() {
             continue;
         }
 
         if roi.role == "speaker" {
-            let joined = ocr_lines
+            let joined = valid_lines
                 .iter()
                 .map(|l| l.text.as_str())
                 .collect::<Vec<_>>()
@@ -267,10 +271,8 @@ pub async fn run_capture_cycle(
 
         match profile.display_mode {
             DisplayMode::Ar => {
-                for (idx, line) in ocr_lines.into_iter().enumerate() {
-                    if line.text.chars().count() < 2 {
-                        continue;
-                    }
+                let grouped = merge_ar_lines(valid_lines);
+                for (idx, line) in grouped.into_iter().take(10).enumerate() {
                     let block = translate_and_record(
                         state,
                         &settings,
@@ -290,14 +292,14 @@ pub async fn run_capture_cycle(
                 }
             }
             DisplayMode::Dock | DisplayMode::Lens => {
-                let merged = ocr_lines
+                let merged = valid_lines
                     .iter()
                     .map(|l| l.text.as_str())
                     .collect::<Vec<_>>()
                     .join(" ")
                     .trim()
                     .to_string();
-                if merged.chars().count() < 2 {
+                if merged.chars().count() < 3 {
                     continue;
                 }
                 let unchanged_text = {
@@ -331,7 +333,8 @@ pub async fn run_capture_cycle(
         }
     }
 
-    if any_roi_changed && !out_blocks.is_empty() {
+    // Always emit when ROI changed so stale AR cards clear cleanly if text disappeared
+    if any_roi_changed {
         let batch = TranslationBatchEvent {
             profile_id: profile.id.clone(),
             display_mode: profile.display_mode.clone(),
@@ -367,7 +370,10 @@ async fn run_lens_cycle(
     let ry = (cy - lens_h / 2).clamp(base_y, (base_y + base_h - lens_h).max(base_y));
 
     let frame = capture_screen_region(rx, ry, lens_w, lens_h)?;
-    let ocr_lines = recognize_frame(&frame, &profile.source_lang)?;
+    let ocr_lines: Vec<_> = recognize_frame(&frame, &profile.source_lang)?
+        .into_iter()
+        .filter(|l| is_meaningful_game_text(&l.text, &profile.source_lang, &profile.target_lang))
+        .collect();
     if ocr_lines.is_empty() {
         return Ok(());
     }
@@ -506,16 +512,21 @@ pub async fn translate_and_record(
 }
 
 pub fn sync_overlay_window_bounds(app: &AppHandle, target_hwnd: Option<isize>) {
-    use tauri::{LogicalPosition, Manager, PhysicalPosition, PhysicalSize};
     let Some(overlay) = app.get_webview_window("overlay") else {
         return;
     };
+
+    #[cfg(windows)]
+    if let Ok(hwnd) = overlay.hwnd() {
+        exclude_window_from_capture(hwnd.0 as isize);
+    }
+
     if let Some(win) = target_hwnd.and_then(get_window_rect_by_hwnd) {
         let _ = overlay.set_position(PhysicalPosition::new(win.x, win.y));
         let _ = overlay.set_size(PhysicalSize::new(win.width as u32, win.height as u32));
     } else {
         let (sw, sh) = get_primary_screen_size();
-        let _ = overlay.set_position(LogicalPosition::new(0, 0));
+        let _ = overlay.set_position(PhysicalPosition::new(0, 0));
         let _ = overlay.set_size(PhysicalSize::new(sw as u32, sh as u32));
     }
 }

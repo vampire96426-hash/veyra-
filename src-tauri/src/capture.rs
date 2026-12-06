@@ -48,8 +48,11 @@ mod win_impl {
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowRect,
         GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-        IsWindowVisible, SM_CXSCREEN, SM_CYSCREEN,
+        IsWindowVisible, SetWindowDisplayAffinity, SM_CXSCREEN, SM_CYSCREEN,
+        WINDOW_DISPLAY_AFFINITY,
     };
+
+    const WDA_EXCLUDEFROMCAPTURE_FLAG: u32 = 0x00000011;
 
     struct DcGuard(HWND, HDC);
     impl Drop for DcGuard {
@@ -114,6 +117,19 @@ mod win_impl {
             .to_string()
     }
 
+    fn is_ignored_system_exe(exe_name: &str) -> bool {
+        let lower = exe_name.to_lowercase();
+        matches!(
+            lower.as_str(),
+            "veyra-overlay-translator.exe"
+                | "textinputhost.exe"
+                | "shellexperiencehost.exe"
+                | "searchhost.exe"
+                | "startmenuexperiencehost.exe"
+                | "applicationframehost.exe"
+        )
+    }
+
     fn extract_window_info(hwnd: HWND) -> Option<WindowInfo> {
         unsafe {
             if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
@@ -144,9 +160,7 @@ mod win_impl {
                 return None;
             }
             let exe_name = process_exe_name(hwnd);
-            if exe_name.eq_ignore_ascii_case("TextInputHost.exe")
-                || exe_name.eq_ignore_ascii_case("ShellExperienceHost.exe")
-            {
+            if is_ignored_system_exe(&exe_name) {
                 return None;
             }
             Some(WindowInfo {
@@ -158,6 +172,21 @@ mod win_impl {
                 width,
                 height,
             })
+        }
+    }
+
+    /// Excludes the overlay window from Win32 BitBlt / DXGI screen capture
+    /// so Veyra never captures or re-translates its own rendered subtitle cards.
+    pub fn exclude_window_from_capture(hwnd_val: isize) -> bool {
+        if hwnd_val == 0 {
+            return false;
+        }
+        unsafe {
+            SetWindowDisplayAffinity(
+                HWND(hwnd_val as *mut c_void),
+                WINDOW_DISPLAY_AFFINITY(WDA_EXCLUDEFROMCAPTURE_FLAG),
+            )
+            .is_ok()
         }
     }
 
@@ -206,7 +235,12 @@ mod win_impl {
         (pt.x, pt.y)
     }
 
-    pub fn capture_screen_region(x: i32, y: i32, width: i32, height: i32) -> Result<CapturedFrame, String> {
+    pub fn capture_screen_region(
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) -> Result<CapturedFrame, String> {
         if width <= 8 || height <= 8 {
             return Err("Capture region is too small".to_string());
         }
@@ -269,6 +303,9 @@ mod win_impl {
     use super::CapturedFrame;
     use crate::models::WindowInfo;
 
+    pub fn exclude_window_from_capture(_hwnd_val: isize) -> bool {
+        false
+    }
     pub fn list_windows() -> Vec<WindowInfo> {
         vec![]
     }
@@ -284,12 +321,17 @@ mod win_impl {
     pub fn get_cursor_pos() -> (i32, i32) {
         (960, 540)
     }
-    pub fn capture_screen_region(_x: i32, _y: i32, _w: i32, _h: i32) -> Result<CapturedFrame, String> {
+    pub fn capture_screen_region(
+        _x: i32,
+        _y: i32,
+        _w: i32,
+        _h: i32,
+    ) -> Result<CapturedFrame, String> {
         Err("Screen capture is only implemented on Windows".to_string())
     }
 }
 
 pub use win_impl::{
-    capture_screen_region, get_cursor_pos, get_foreground_window_info, get_primary_screen_size,
-    get_window_rect_by_hwnd, list_windows,
+    capture_screen_region, exclude_window_from_capture, get_cursor_pos, get_foreground_window_info,
+    get_primary_screen_size, get_window_rect_by_hwnd, list_windows,
 };

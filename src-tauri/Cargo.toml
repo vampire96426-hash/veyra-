@@ -1,6 +1,6 @@
 [package]
 name = "veyra-overlay-translator"
-version = "0.2.0"
+version = "0.2.1"
 description = "Veyra — Universal non-invasive game overlay translator powered by Rust & Tauri v2"
 authors = ["Veyra Open Source"]
 license = "MIT"
