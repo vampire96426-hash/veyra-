@@ -53,8 +53,10 @@ jobs:
           $sums = @()
           foreach ($file in $installers) {
             Copy-Item $file.FullName "$outDir/$($file.Name)"
+            Copy-Item $file.FullName "$outDir/Veyra-Setup.exe"
             $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLower()
             $sums += "$hash  $($file.Name)"
+            $sums += "$hash  Veyra-Setup.exe"
           }
           $sums | Set-Content -Encoding UTF8 "$outDir/SHA256SUMS.txt"
 

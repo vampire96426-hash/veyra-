@@ -11,10 +11,17 @@
 **Универсальный игровой оверлей-переводчик нового поколения на Rust + Tauri v2**  
 *Переводит любые игры в реальном времени — от Minecraft и RPG до визуальных новелл — без консоли, без DLL-инъекций и без обязательных API-ключей.*
 
-[![Version](https://img.shields.io/badge/version-0.2.0-6366f1?style=for-the-badge)](CHANGELOG.md)
-[![Rust](https://img.shields.io/badge/Rust-Tauri%20v2-10b981?style=for-the-badge&logo=rust)](src-tauri/Cargo.toml)
-[![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0ea5e9?style=for-the-badge&logo=windows)](#установка)
-[![License](https://img.shields.io/badge/License-MIT-f59e0b?style=for-the-badge)](LICENSE)
+<br />
+
+[![Скачать Veyra для Windows (.exe)](https://img.shields.io/badge/⬇%20%20СКАЧАТЬ%20VEYRA%20ДЛЯ%20WINDOWS%20(.EXE)-10b981?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/vampire96426-hash/veyra-/releases/latest/download/Veyra-Setup.exe)
+[![Все релизы](https://img.shields.io/badge/Страница%20релизов%20и%20SHA--256-6366f1?style=for-the-badge)](https://github.com/vampire96426-hash/veyra-/releases/latest)
+
+<br />
+
+[![Version](https://img.shields.io/badge/version-0.2.0-6366f1?style=flat-square)](CHANGELOG.md)
+[![Rust](https://img.shields.io/badge/Rust-Tauri%20v2-10b981?style=flat-square&logo=rust)](src-tauri/Cargo.toml)
+[![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0ea5e9?style=flat-square&logo=windows)](#установка)
+[![License](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
 
 </div>
 
@@ -84,10 +91,13 @@
 
 ## Установка
 
-### Для пользователей
-1. Перейдите в раздел **[Releases](../../releases/latest)** и скачайте установщик `Veyra_x.x.x_x64-setup.exe`.
-2. Запустите установщик (поддерживается русский и английский язык).
-3. Откройте игру в режиме **«В окне»** или **«Окно без рамки» (Borderless)** и нажмите **`Alt + T`**.
+### Для пользователей (в 1 клик)
+1. Нажми на кнопку ниже — сразу начнётся скачивание установщика для Windows:
+
+   [![Скачать Veyra-Setup.exe](https://img.shields.io/badge/⬇%20%20Скачать%20Veyra--Setup.exe-10b981?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/vampire96426-hash/veyra-/releases/latest/download/Veyra-Setup.exe)
+
+2. Запусти `Veyra-Setup.exe` (поддерживается русский и английский язык).
+3. Открой игру в режиме **«В окне»** или **«Окно без рамки» (Borderless)** и нажми **`Alt + T`**.
 
 ### Сборка из исходников (для разработчиков)
 Требуются: **Rust (MSVC)**, **Node.js 20+**, **pnpm**, **WebView2 Runtime**.
