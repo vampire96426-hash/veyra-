@@ -1,0 +1,97 @@
+import type { OverlayStyle } from "../types/veyra";
+
+interface TranslationCardProps {
+  translated: string;
+  original?: string;
+  speaker?: string | null;
+  style: OverlayStyle;
+  compact?: boolean;
+  badgeText?: string;
+  className?: string;
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return `rgba(99, 102, 241, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) {
+    return `rgba(99, 102, 241, ${alpha})`;
+  }
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+export function TranslationCard({
+  translated,
+  original,
+  speaker,
+  style,
+  compact = false,
+  badgeText,
+  className = "",
+}: TranslationCardProps) {
+  const bgAlpha = Math.max(0, Math.min(0.95, style.opacity));
+  const accentGlow = hexToRgba(style.accent_color, 0.35);
+  const accentBorder = hexToRgba(style.accent_color, 0.45);
+
+  return (
+    <div
+      className={`animate-card-in rounded-xl border transition-all duration-200 ${
+        compact ? "px-3 py-1.5" : "px-5 py-3.5"
+      } ${className}`}
+      style={{
+        backgroundColor: `rgba(11, 14, 22, ${bgAlpha})`,
+        backdropFilter: style.blur_px > 0 ? `blur(${style.blur_px}px)` : "none",
+        WebkitBackdropFilter: style.blur_px > 0 ? `blur(${style.blur_px}px)` : "none",
+        borderColor: "rgba(255, 255, 255, 0.13)",
+        boxShadow: `0 12px 32px -8px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255,255,255,0.03), 0 0 22px -10px ${accentGlow}`,
+        maxWidth: `${style.max_width_px}px`,
+      }}
+    >
+      {(speaker || badgeText) && (
+        <div className="mb-1.5 flex items-center gap-2">
+          {speaker && (
+            <span
+              className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold tracking-wide text-white"
+              style={{
+                backgroundColor: hexToRgba(style.accent_color, 0.25),
+                border: `1px solid ${accentBorder}`,
+              }}
+            >
+              {speaker}
+            </span>
+          )}
+          {badgeText && (
+            <span className="ml-auto text-[10px] font-medium uppercase tracking-wider text-slate-400">
+              {badgeText}
+            </span>
+          )}
+        </div>
+      )}
+
+      <p
+        className="m-0 leading-snug font-medium text-slate-50 whitespace-pre-wrap break-words"
+        style={{
+          fontSize: `${compact ? Math.max(12, style.font_size - 2) : style.font_size}px`,
+          textShadow: style.text_shadow
+            ? "0 1px 4px rgba(0,0,0,0.9), 0 0 10px rgba(0,0,0,0.6)"
+            : "none",
+        }}
+      >
+        {translated}
+      </p>
+
+      {style.show_original && original && (
+        <p
+          className="mt-1.5 mb-0 border-t border-white/10 pt-1 text-xs leading-snug text-slate-400 whitespace-pre-wrap break-words"
+          style={{
+            textShadow: style.text_shadow ? "0 1px 2px rgba(0,0,0,0.85)" : "none",
+          }}
+        >
+          {original}
+        </p>
+      )}
+    </div>
+  );
+}
