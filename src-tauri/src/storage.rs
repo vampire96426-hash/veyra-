@@ -231,11 +231,22 @@ impl Storage {
     }
 
     pub fn get_settings(&self) -> Result<AppSettings, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let json: String = conn
-            .query_row("SELECT json FROM settings WHERE id = 1", [], |row| row.get(0))
-            .map_err(|e| e.to_string())?;
-        serde_json::from_str(&json).map_err(|e| format!("Corrupted settings JSON: {e}"))
+        let json_opt: Option<String> = {
+            let conn = self.conn.lock().map_err(|e| e.to_string())?;
+            conn.query_row("SELECT json FROM settings WHERE id = 1", [], |row| row.get(0))
+                .ok()
+        };
+
+        if let Some(json) = json_opt {
+            if let Ok(parsed) = serde_json::from_str::<AppSettings>(&json) {
+                return Ok(parsed);
+            }
+        }
+
+        // Self-heal missing or incompatible settings JSON from older versions
+        let fallback = AppSettings::default();
+        let _ = self.save_settings(&fallback);
+        Ok(fallback)
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> Result<(), String> {
@@ -250,6 +261,15 @@ impl Storage {
     }
 
     pub fn list_profiles(&self) -> Result<Vec<GameProfile>, String> {
+        let mut profiles = self.query_profiles_inner()?;
+        if profiles.is_empty() {
+            let _ = self.seed_defaults();
+            profiles = self.query_profiles_inner()?;
+        }
+        Ok(profiles)
+    }
+
+    fn query_profiles_inner(&self) -> Result<Vec<GameProfile>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare("SELECT json FROM profiles ORDER BY sort_order ASC, id ASC")

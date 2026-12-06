@@ -20,7 +20,7 @@ import { ProcessPickerModal } from "../components/ProcessPickerModal";
 import { ProfilesPanel } from "../components/ProfilesPanel";
 import { SettingsPanel } from "../components/SettingsPanel";
 import { UpdateCenterPanel } from "../components/UpdateCenterPanel";
-import { api } from "../lib/tauriBridge";
+import { api, DEFAULT_PROFILES, DEFAULT_SETTINGS } from "../lib/tauriBridge";
 import type {
   AppSettings,
   GameProfile,
@@ -44,7 +44,7 @@ const NAV_ITEMS: Array<{ id: TabId; label: string; icon: typeof Activity }> = [
 
 export function DashboardView() {
   const [tab, setTab] = useState<TabId>("live");
-  const [appVersion, setAppVersion] = useState("0.2.1");
+  const [appVersion, setAppVersion] = useState("0.2.2");
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [profiles, setProfiles] = useState<GameProfile[]>([]);
   const [windows, setWindows] = useState<WindowInfo[]>([]);
@@ -55,32 +55,62 @@ export function DashboardView() {
   const [refreshingWindows, setRefreshingWindows] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [updateCheck, setUpdateCheck] = useState<UpdateCheckResult | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
 
   const loadInitial = async () => {
-    const [ver, s, p, w, st, h, cc] = await Promise.all([
-      api.getAppVersion(),
-      api.getSettings(),
-      api.listProfiles(),
-      api.listWindows(),
-      api.getStatus(),
-      api.listHistory(100),
-      api.getCacheCount(),
-    ]);
-    setAppVersion(ver);
-    setSettings(s);
-    setProfiles(p);
-    setWindows(w);
-    setStatus(st);
-    setHistory(h);
-    setCacheCount(cc);
+    setBootError(null);
+    try {
+      const results = await Promise.allSettled([
+        api.getAppVersion(),
+        api.getSettings(),
+        api.listProfiles(),
+        api.listWindows(),
+        api.getStatus(),
+        api.listHistory(100),
+        api.getCacheCount(),
+      ]);
 
-    if (s.auto_check_updates && s.update_channel_url) {
-      void api
-        .checkUpdates(s.update_channel_url)
-        .then(setUpdateCheck)
-        .catch(() => {
-          // Silent on offline startup
-        });
+      const ver = results[0].status === "fulfilled" ? results[0].value : "0.2.2";
+      const s =
+        results[1].status === "fulfilled"
+          ? results[1].value
+          : structuredClone(DEFAULT_SETTINGS);
+      const p =
+        results[2].status === "fulfilled" && results[2].value.length > 0
+          ? results[2].value
+          : structuredClone(DEFAULT_PROFILES);
+      const w = results[3].status === "fulfilled" ? results[3].value : [];
+      const st = results[4].status === "fulfilled" ? results[4].value : null;
+      const h = results[5].status === "fulfilled" ? results[5].value : [];
+      const cc = results[6].status === "fulfilled" ? results[6].value : 0;
+
+      const failed = results.find((r) => r.status === "rejected") as
+        | PromiseRejectedResult
+        | undefined;
+      if (failed) {
+        setBootError(String(failed.reason));
+      }
+
+      setAppVersion(ver);
+      setSettings(s);
+      setProfiles(p);
+      setWindows(w);
+      setStatus(st);
+      setHistory(h);
+      setCacheCount(cc);
+
+      if (s.auto_check_updates && s.update_channel_url) {
+        void api
+          .checkUpdates(s.update_channel_url)
+          .then(setUpdateCheck)
+          .catch(() => {
+            // Silent on offline startup
+          });
+      }
+    } catch (err) {
+      setBootError(err instanceof Error ? err.message : String(err));
+      setSettings(structuredClone(DEFAULT_SETTINGS));
+      setProfiles(structuredClone(DEFAULT_PROFILES));
     }
   };
 
@@ -385,9 +415,9 @@ export function DashboardView() {
           </div>
         </header>
 
-        {status?.last_error && (
+        {(status?.last_error || bootError) && (
           <div className="mx-4 mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs text-rose-300 md:mx-6">
-            Ошибка пайплайна: {status.last_error}
+            {bootError ? `Восстановление конфигурации: ${bootError}` : `Ошибка пайплайна: ${status?.last_error}`}
           </div>
         )}
 

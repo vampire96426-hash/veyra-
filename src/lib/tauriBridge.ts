@@ -17,7 +17,7 @@ export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-const DEFAULT_SETTINGS: AppSettings = {
+export const DEFAULT_SETTINGS: AppSettings = {
   active_profile_id: "universal-ar",
   engine: "smart_auto",
   api_key: "",
@@ -44,7 +44,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   },
 };
 
-const DEFAULT_PROFILES: GameProfile[] = [
+export const DEFAULT_PROFILES: GameProfile[] = [
   {
     id: "universal-ar",
     name: "Универсальный AR (RPG / Экшн)",
@@ -191,7 +191,7 @@ let mockHistory: HistoryItem[] = [
 
 export const api = {
   async getAppVersion(): Promise<string> {
-    if (!isTauriRuntime()) return "0.2.1";
+    if (!isTauriRuntime()) return "0.2.2";
     return invoke("get_app_version");
   },
   async getSettings(): Promise<AppSettings> {
