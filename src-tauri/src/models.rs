@@ -105,7 +105,7 @@ impl Default for HotkeyConfig {
 }
 
 fn default_update_url() -> String {
-    "https://api.github.com/repos/veyra-app/veyra/releases/latest".to_string()
+    "https://api.github.com/repos/vampire96426-hash/veyra-/releases/latest".to_string()
 }
 
 fn default_true() -> bool {

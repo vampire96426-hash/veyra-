@@ -24,7 +24,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   api_endpoint: "http://localhost:11434",
   model_name: "gemini-2.5-flash",
   auto_detect_game: true,
-  update_channel_url: "https://api.github.com/repos/veyra-app/veyra/releases/latest",
+  update_channel_url: "https://api.github.com/repos/vampire96426-hash/veyra-/releases/latest",
   auto_check_updates: true,
   onboarding_completed: false,
   hotkeys: {
