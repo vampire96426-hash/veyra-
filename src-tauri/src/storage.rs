@@ -238,7 +238,13 @@ impl Storage {
         };
 
         if let Some(json) = json_opt {
-            if let Ok(parsed) = serde_json::from_str::<AppSettings>(&json) {
+            if let Ok(mut parsed) = serde_json::from_str::<AppSettings>(&json) {
+                if parsed.update_channel_url.contains("veyra-app/veyra") {
+                    parsed.update_channel_url =
+                        "https://api.github.com/repos/vampire96426-hash/veyra-/releases/latest"
+                            .to_string();
+                    let _ = self.save_settings(&parsed);
+                }
                 return Ok(parsed);
             }
         }
