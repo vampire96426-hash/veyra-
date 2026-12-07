@@ -377,24 +377,34 @@ fn toggle_dashboard_action(app: &AppHandle) {
     }
 }
 
+fn resolve_db_path() -> std::path::PathBuf {
+    #[cfg(windows)]
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        return std::path::PathBuf::from(appdata)
+            .join("dev.veyra.translator")
+            .join("veyra.db");
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return std::path::PathBuf::from(home)
+            .join(".local/share/dev.veyra.translator")
+            .join("veyra.db");
+    }
+    std::env::temp_dir().join("veyra.db")
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .setup(|app| {
-            let data_dir = app
-                .path()
-                .app_data_dir()
-                .map_err(|e| format!("Failed to resolve app_data_dir: {e}"))?;
-            let db_path = data_dir.join("veyra.db");
-            let storage = Arc::new(Storage::open(db_path)?);
-            let translator = Arc::new(TranslatorClient::new());
-            let app_state = Arc::new(AppState {
-                storage,
-                translator,
-                runtime: Arc::new(Mutex::new(RuntimeState::new())),
-            });
+    let storage = Arc::new(Storage::open(resolve_db_path()).expect("Failed to open Veyra SQLite DB"));
+    let translator = Arc::new(TranslatorClient::new());
+    let app_state = Arc::new(AppState {
+        storage,
+        translator,
+        runtime: Arc::new(Mutex::new(RuntimeState::new())),
+    });
 
-            app.manage(app_state.clone());
+    tauri::Builder::default()
+        .manage(app_state.clone())
+        .setup(move |app| {
 
             if let Some(overlay) = app.get_webview_window("overlay") {
                 let _ = overlay.set_ignore_cursor_events(true);
