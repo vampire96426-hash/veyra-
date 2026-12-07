@@ -29,6 +29,175 @@ pub fn frame_diff_ratio(prev: &[u8], curr: &[u8]) -> f64 {
     (diff_sum as f64) / (samples as f64 * 255.0)
 }
 
+/// Upsizes small/medium frames 2x via bilinear interpolation so WinRT OCR reads
+/// small or stylized game fonts (e.g. gothic/pixel) much more accurately.
+pub fn upscale_bgra_2x(frame: &CapturedFrame) -> CapturedFrame {
+    let w = frame.width as usize;
+    let h = frame.height as usize;
+    if w == 0 || h == 0 || w > 1400 || h > 900 || frame.bgra.len() < w * h * 4 {
+        return frame.clone();
+    }
+    let nw = w * 2;
+    let nh = h * 2;
+    let mut out = vec![0u8; nw * nh * 4];
+
+    for ny in 0..nh {
+        let sy = (ny as f32) * 0.5;
+        let y0 = (sy.floor() as usize).min(h - 1);
+        let y1 = (y0 + 1).min(h - 1);
+        let fy = sy - (y0 as f32);
+
+        for nx in 0..nw {
+            let sx = (nx as f32) * 0.5;
+            let x0 = (sx.floor() as usize).min(w - 1);
+            let x1 = (x0 + 1).min(w - 1);
+            let fx = sx - (x0 as f32);
+
+            let i00 = (y0 * w + x0) * 4;
+            let i10 = (y0 * w + x1) * 4;
+            let i01 = (y1 * w + x0) * 4;
+            let i11 = (y1 * w + x1) * 4;
+            let dst = (ny * nw + nx) * 4;
+
+            for c in 0..3 {
+                let top = frame.bgra[i00 + c] as f32 * (1.0 - fx) + frame.bgra[i10 + c] as f32 * fx;
+                let bot = frame.bgra[i01 + c] as f32 * (1.0 - fx) + frame.bgra[i11 + c] as f32 * fx;
+                let val = top * (1.0 - fy) + bot * fy;
+                out[dst + c] = val.round().clamp(0.0, 255.0) as u8;
+            }
+            out[dst + 3] = 255;
+        }
+    }
+
+    CapturedFrame {
+        width: nw as u32,
+        height: nh as u32,
+        bgra: out,
+    }
+}
+
+/// Samples dominant background color and contrasting foreground text color around/inside
+/// a normalized bounding box `[0.0, 1.0]` inside `frame` for Lookupper-style seamless replacement.
+pub fn sample_box_colors(
+    frame: &CapturedFrame,
+    norm_x: f64,
+    norm_y: f64,
+    norm_w: f64,
+    norm_h: f64,
+) -> (String, String) {
+    let fw = frame.width as i32;
+    let fh = frame.height as i32;
+    if fw <= 4 || fh <= 4 || frame.bgra.len() < (fw * fh * 4) as usize {
+        return ("#0f1420".to_string(), "#f8fafc".to_string());
+    }
+
+    let x0 = ((norm_x * fw as f64).round() as i32).clamp(0, fw - 1);
+    let y0 = ((norm_y * fh as f64).round() as i32).clamp(0, fh - 1);
+    let x1 = (((norm_x + norm_w) * fw as f64).round() as i32).clamp(x0 + 1, fw);
+    let y1 = (((norm_y + norm_h) * fh as f64).round() as i32).clamp(y0 + 1, fh);
+
+    // Sample perimeter ring (2px outside/at border) to estimate background color cleanly
+    let bx0 = (x0 - 3).max(0);
+    let by0 = (y0 - 3).max(0);
+    let bx1 = (x1 + 3).min(fw - 1);
+    let by1 = (y1 + 3).min(fh - 1);
+
+    let mut bg_r: Vec<u8> = Vec::with_capacity(64);
+    let mut bg_g: Vec<u8> = Vec::with_capacity(64);
+    let mut bg_b: Vec<u8> = Vec::with_capacity(64);
+
+    let step_x = ((bx1 - bx0) / 14).max(1);
+    let step_y = ((by1 - by0) / 10).max(1);
+
+    for px in (bx0..=bx1).step_by(step_x as usize) {
+        for py in [by0, by1] {
+            let idx = ((py * fw + px) * 4) as usize;
+            bg_b.push(frame.bgra[idx]);
+            bg_g.push(frame.bgra[idx + 1]);
+            bg_r.push(frame.bgra[idx + 2]);
+        }
+    }
+    for py in (by0..=by1).step_by(step_y as usize) {
+        for px in [bx0, bx1] {
+            let idx = ((py * fw + px) * 4) as usize;
+            bg_b.push(frame.bgra[idx]);
+            bg_g.push(frame.bgra[idx + 1]);
+            bg_r.push(frame.bgra[idx + 2]);
+        }
+    }
+
+    if bg_r.is_empty() {
+        return ("#0f1420".to_string(), "#f8fafc".to_string());
+    }
+
+    bg_r.sort_unstable();
+    bg_g.sort_unstable();
+    bg_b.sort_unstable();
+    let mid = bg_r.len() / 2;
+    let br = bg_r[mid];
+    let bg = bg_g[mid];
+    let bb = bg_b[mid];
+
+    // Find highest-contrast pixels inside the text box to estimate ink color
+    let mut best_pixels: Vec<(u32, u8, u8, u8)> = Vec::new();
+    let in_step_x = ((x1 - x0) / 18).max(1);
+    let in_step_y = ((y1 - y0) / 10).max(1);
+    for py in (y0..y1).step_by(in_step_y as usize) {
+        for px in (x0..x1).step_by(in_step_x as usize) {
+            let idx = ((py * fw + px) * 4) as usize;
+            let b = frame.bgra[idx];
+            let g = frame.bgra[idx + 1];
+            let r = frame.bgra[idx + 2];
+            let dist = (r as i32 - br as i32).unsigned_abs()
+                + (g as i32 - bg as i32).unsigned_abs()
+                + (b as i32 - bb as i32).unsigned_abs();
+            if dist > 45 {
+                best_pixels.push((dist, r, g, b));
+            }
+        }
+    }
+
+    let bg_lum = (0.299 * br as f64) + (0.587 * bg as f64) + (0.114 * bb as f64);
+    let (fr, fg, fb) = if best_pixels.len() >= 3 {
+        best_pixels.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        let take_n = (best_pixels.len() / 3).max(2).min(best_pixels.len());
+        let mut sr: u32 = 0;
+        let mut sg: u32 = 0;
+        let mut sb: u32 = 0;
+        for &(_, r, g, b) in best_pixels.iter().take(take_n) {
+            sr += r as u32;
+            sg += g as u32;
+            sb += b as u32;
+        }
+        (
+            (sr / take_n as u32) as u8,
+            (sg / take_n as u32) as u8,
+            (sb / take_n as u32) as u8,
+        )
+    } else if bg_lum > 140.0 {
+        (28, 24, 20)
+    } else {
+        (244, 246, 250)
+    };
+
+    // Guarantee crisp readable contrast between sampled bg and fg
+    let fg_lum = (0.299 * fr as f64) + (0.587 * fg as f64) + (0.114 * fb as f64);
+    let (final_fr, final_fg, final_fb) = if (bg_lum - fg_lum).abs() < 80.0 {
+        if bg_lum > 135.0 {
+            (26, 22, 18)
+        } else {
+            (246, 248, 252)
+        }
+    } else {
+        (fr, fg, fb)
+    };
+
+    (
+        format!("#{br:02x}{bg:02x}{bb:02x}"),
+        format!("#{final_fr:02x}{final_fg:02x}{final_fb:02x}"),
+    )
+}
+
 #[cfg(windows)]
 mod win_impl {
     use super::CapturedFrame;
@@ -356,3 +525,40 @@ pub use win_impl::{
     capture_screen_region, exclude_window_from_capture, get_cursor_pos, get_foreground_window_info,
     get_primary_screen_size, get_window_rect_by_hwnd, is_desktop_or_shell_foreground, list_windows,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upscales_and_samples_parchment_colors() {
+        // 20x20 cream parchment frame (#e5dfd2) with dark ink pixels (#201a14) in center
+        let w = 20u32;
+        let h = 20u32;
+        let mut bgra = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let idx = ((y * w + x) * 4) as usize;
+                let is_ink = (6..=13).contains(&x) && (8..=11).contains(&y);
+                if is_ink {
+                    bgra[idx] = 0x14;
+                    bgra[idx + 1] = 0x1a;
+                    bgra[idx + 2] = 0x20;
+                } else {
+                    bgra[idx] = 0xd2;
+                    bgra[idx + 1] = 0xdf;
+                    bgra[idx + 2] = 0xe5;
+                }
+                bgra[idx + 3] = 255;
+            }
+        }
+        let frame = CapturedFrame { width: w, height: h, bgra };
+        let up = upscale_bgra_2x(&frame);
+        assert_eq!(up.width, 40);
+        assert_eq!(up.height, 40);
+
+        let (bg, fg) = sample_box_colors(&frame, 0.25, 0.25, 0.5, 0.5);
+        assert_eq!(bg, "#e5dfd2");
+        assert_eq!(fg, "#201a14");
+    }
+}

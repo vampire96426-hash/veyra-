@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Lock, Plus, ScanEye, Sparkles } from "lucide-react";
 import { RoiZoneLayer } from "../components/RoiZoneLayer";
 import { TranslationCard } from "../components/TranslationCard";
@@ -10,44 +10,6 @@ import type {
   RoiZone,
   TranslatedBlock,
 } from "../types/veyra";
-
-interface LayoutBlock extends TranslatedBlock {
-  renderTopPct: number;
-  renderLeftPct: number;
-  renderWidthPct: number;
-}
-
-function layoutArBlocks(blocks: TranslatedBlock[]): LayoutBlock[] {
-  const sorted = [...blocks].sort((a, b) => a.y - b.y || a.x - b.x);
-  const placed: LayoutBlock[] = [];
-
-  for (const b of sorted) {
-    const leftPct = Math.min(70, Math.max(1.5, b.x * 100));
-    const minWPct = Math.max(12, Math.min(44, b.width * 100 + 4));
-    let topPct = Math.min(88, Math.max(1.5, b.y * 100));
-    const estHeightPct = Math.max(4.5, b.height * 100 + 2);
-
-    // Nudge downward slightly if it overlaps a previously placed sibling card
-    for (const prev of placed) {
-      const horizOverlap =
-        leftPct < prev.renderLeftPct + prev.renderWidthPct &&
-        leftPct + minWPct > prev.renderLeftPct;
-      const vertOverlap = Math.abs(topPct - prev.renderTopPct) < estHeightPct;
-      if (horizOverlap && vertOverlap) {
-        topPct = Math.min(90, prev.renderTopPct + estHeightPct + 0.8);
-      }
-    }
-
-    placed.push({
-      ...b,
-      renderLeftPct: leftPct,
-      renderTopPct: topPct,
-      renderWidthPct: minWPct,
-    });
-  }
-
-  return placed;
-}
 
 export function OverlayView() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -116,6 +78,7 @@ export function OverlayView() {
     show_original: false,
     text_shadow: true,
     max_width_px: 720,
+    seamless_replace: true,
   };
 
   const handleUpdateRois = async (nextRois: RoiZone[]) => {
@@ -147,25 +110,25 @@ export function OverlayView() {
           {
             id: "preview-overlay",
             roi_id: "preview",
-            original: "Press [E] to open the Ancient Chest",
-            translated: "Нажмите [E], чтобы открыть Древний сундук",
-            x: 0.3,
-            y: 0.78,
-            width: 0.4,
-            height: 0.08,
+            original: "Forgive me for saying so, but you seem a little old to not yet be a master.",
+            translated: "Прошу прощения, но вы кажетесь немного староваты, чтобы ещё не стать мастером.",
+            x: 0.28,
+            y: 0.74,
+            width: 0.44,
+            height: 0.1,
             speaker: activeProfile?.display_mode === "dock" ? "Хранитель" : null,
             from_cache: true,
             latency_ms: 12,
             timestamp_ms: Date.now(),
+            bg_color: "#e6dfd3",
+            fg_color: "#221c16",
           },
         ]
       : [];
 
   const displayMode = isLensBurst ? "lens" : activeProfile?.display_mode ?? "ar";
-  const arLayout = useMemo(
-    () => (displayMode === "ar" ? layoutArBlocks(activeBlocks) : []),
-    [displayMode, activeBlocks]
-  );
+  const viewW = typeof window !== "undefined" ? window.innerWidth : 1920;
+  const viewH = typeof window !== "undefined" ? window.innerHeight : 1080;
 
   return (
     <div
@@ -182,7 +145,7 @@ export function OverlayView() {
         </div>
       )}
 
-      {/* Interactive ROI editor toolbar (single clean line) */}
+      {/* Interactive ROI editor toolbar */}
       {interactive && (
         <div className="fixed top-3 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-2xl border border-white/15 bg-slate-950/92 px-3.5 py-2 shadow-2xl backdrop-blur-xl">
           <div className="flex items-center gap-2 pr-2 text-xs font-medium text-indigo-300">
@@ -235,26 +198,33 @@ export function OverlayView() {
         )}
 
         {displayMode === "ar" &&
-          arLayout.map((block) => (
-            <div
-              key={block.id}
-              style={{
-                left: `${block.renderLeftPct}%`,
-                top: `${block.renderTopPct}%`,
-                minWidth: `${block.renderWidthPct}%`,
-                maxWidth: `${Math.max(block.renderWidthPct + 8, 36)}%`,
-                minHeight: `${Math.max(block.height * 100, 2.8)}%`,
-              }}
-              className="absolute"
-            >
-              <TranslationCard
-                translated={block.translated}
-                original={block.original}
-                style={style}
-                replaceInPlace
-              />
-            </div>
-          ))}
+          activeBlocks.map((block) => {
+            const boxW = Math.max(48, block.width * viewW);
+            const boxH = Math.max(20, block.height * viewH);
+            return (
+              <div
+                key={block.id}
+                style={{
+                  left: `calc(${block.x * 100}% - 4px)`,
+                  top: `calc(${block.y * 100}% - 3px)`,
+                  width: `calc(${block.width * 100}% + 10px)`,
+                  minHeight: `calc(${block.height * 100}% + 6px)`,
+                }}
+                className="absolute"
+              >
+                <TranslationCard
+                  translated={block.translated}
+                  original={block.original}
+                  style={style}
+                  replaceInPlace
+                  bgColor={block.bg_color}
+                  fgColor={block.fg_color}
+                  boxWidthPx={boxW}
+                  boxHeightPx={boxH}
+                />
+              </div>
+            );
+          })}
 
         {displayMode === "lens" && activeBlocks.length > 0 && (
           <div

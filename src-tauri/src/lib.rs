@@ -255,6 +255,8 @@ async fn test_translate(
         0.6,
         0.15,
         None,
+        None,
+        None,
     )
     .await?;
 

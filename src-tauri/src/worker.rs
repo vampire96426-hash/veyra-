@@ -1,7 +1,7 @@
 use crate::capture::{
     capture_screen_region, exclude_window_from_capture, frame_diff_ratio, get_cursor_pos,
     get_foreground_window_info, get_primary_screen_size, get_window_rect_by_hwnd,
-    is_desktop_or_shell_foreground,
+    is_desktop_or_shell_foreground, sample_box_colors,
 };
 use crate::models::{
     AppSettings, DisplayMode, GameProfile, PipelineStatus, TranslatedBlock,
@@ -297,6 +297,13 @@ pub async fn run_capture_cycle(
                     let ry = roi.y + line.y * roi.height;
                     let rw = line.width * roi.width;
                     let rh = line.height * roi.height;
+                    let (bg_c, fg_c) = sample_box_colors(
+                        &final_frame,
+                        line.x,
+                        line.y,
+                        line.width,
+                        line.height,
+                    );
                     join_set.spawn(async move {
                         translate_and_record(
                             &st,
@@ -311,6 +318,8 @@ pub async fn run_capture_cycle(
                             rw,
                             rh,
                             None,
+                            Some(bg_c),
+                            Some(fg_c),
                         )
                         .await
                     });
@@ -356,6 +365,8 @@ pub async fn run_capture_cycle(
                     roi.width,
                     roi.height,
                     speaker_text.clone(),
+                    None,
+                    None,
                 )
                 .await?;
                 out_blocks.push(block);
@@ -437,6 +448,8 @@ async fn run_lens_cycle(
         norm_w,
         norm_h,
         None,
+        None,
+        None,
     )
     .await?;
 
@@ -465,6 +478,8 @@ pub async fn translate_and_record(
     width: f64,
     height: f64,
     speaker: Option<String>,
+    bg_color: Option<String>,
+    fg_color: Option<String>,
 ) -> Result<TranslatedBlock, String> {
     let started = Instant::now();
     let cached = state
@@ -538,6 +553,8 @@ pub async fn translate_and_record(
         latency_ms,
         timestamp_ms: now_ms(),
         engine_used,
+        bg_color,
+        fg_color,
     })
 }
 

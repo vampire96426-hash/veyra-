@@ -7,6 +7,10 @@ interface TranslationCardProps {
   style: OverlayStyle;
   compact?: boolean;
   replaceInPlace?: boolean;
+  bgColor?: string | null;
+  fgColor?: string | null;
+  boxWidthPx?: number;
+  boxHeightPx?: number;
   badgeText?: string;
   className?: string;
 }
@@ -23,6 +27,22 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+function fitSeamlessFontSize(
+  text: string,
+  boxW?: number,
+  boxH?: number,
+  preferredMax = 18
+): number {
+  if (!boxW || !boxH || boxW <= 20 || boxH <= 12) {
+    return Math.min(preferredMax, 15);
+  }
+  const len = Math.max(1, text.length);
+  // Estimate optimal font size so text fills ~85% of box area comfortably
+  const area = boxW * boxH * 0.85;
+  const approxPx = Math.sqrt(area / (len * 0.62));
+  return Math.round(Math.max(11, Math.min(preferredMax, approxPx, boxH * 0.72)));
+}
+
 export function TranslationCard({
   translated,
   original,
@@ -30,10 +50,44 @@ export function TranslationCard({
   style,
   compact = false,
   replaceInPlace = false,
+  bgColor,
+  fgColor,
+  boxWidthPx,
+  boxHeightPx,
   badgeText,
   className = "",
 }: TranslationCardProps) {
-  // In AR replacement mode, keep background opaque enough so original foreign text does not bleed through
+  const useSeamless =
+    replaceInPlace && style.seamless_replace !== false && Boolean(bgColor) && Boolean(fgColor);
+
+  if (useSeamless && bgColor && fgColor) {
+    const fittedSize = fitSeamlessFontSize(
+      translated,
+      boxWidthPx,
+      boxHeightPx,
+      Math.max(15, style.font_size + 2)
+    );
+    return (
+      <div
+        className={`animate-card-in flex h-full w-full items-center rounded-[4px] px-1 py-0.5 ${className}`}
+        style={{
+          backgroundColor: bgColor,
+          color: fgColor,
+          boxShadow: `0 0 8px 5px ${bgColor}`,
+        }}
+      >
+        <p
+          className="m-0 w-full leading-[1.24] font-medium whitespace-pre-wrap break-words"
+          style={{
+            fontSize: `${fittedSize}px`,
+          }}
+        >
+          {translated}
+        </p>
+      </div>
+    );
+  }
+
   const bgAlpha = replaceInPlace
     ? Math.max(0.88, Math.min(0.96, style.opacity + 0.12))
     : Math.max(0, Math.min(0.95, style.opacity));

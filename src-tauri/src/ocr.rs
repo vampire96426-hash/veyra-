@@ -1,4 +1,4 @@
-use crate::capture::CapturedFrame;
+use crate::capture::{upscale_bgra_2x, CapturedFrame};
 
 #[derive(Debug, Clone)]
 pub struct OcrLineBox {
@@ -8,6 +8,20 @@ pub struct OcrLineBox {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+}
+
+/// Cleans OCR wrapping, stray spaces around punctuation, and hyphenations before translating.
+pub fn clean_ocr_text(raw: &str) -> String {
+    let mut out = raw
+        .replace("- ", "")
+        .replace("-\n", "")
+        .replace('\n', " ")
+        .replace("  ", " ");
+    for pat in [" ,", " .", " ?", " !", " :", " ;"] {
+        let fixed = pat.trim_start();
+        out = out.replace(pat, fixed);
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn contains_cyrillic(s: &str) -> bool {
@@ -148,7 +162,7 @@ pub fn merge_ar_lines(mut lines: Vec<OcrLineBox>) -> Vec<OcrLineBox> {
                 && (line.x + line.width) > (prev.x - 0.06);
             let close_left = (line.x - prev.x).abs() < 0.08;
 
-            if gap_y >= -avg_h * 0.35 && gap_y <= avg_h * 1.15 && (horiz_overlap || close_left) {
+            if gap_y >= -avg_h * 0.35 && gap_y <= avg_h * 0.95 && (horiz_overlap || close_left) {
                 let new_x = prev.x.min(line.x);
                 let new_y = prev.y.min(line.y);
                 let new_right = (prev.x + prev.width).max(line.x + line.width);
@@ -156,6 +170,7 @@ pub fn merge_ar_lines(mut lines: Vec<OcrLineBox>) -> Vec<OcrLineBox> {
 
                 prev.text.push(' ');
                 prev.text.push_str(&line.text);
+                prev.text = clean_ocr_text(&prev.text);
                 prev.x = new_x;
                 prev.y = new_y;
                 prev.width = (new_right - new_x).clamp(0.02, 1.0);
@@ -180,6 +195,10 @@ pub fn recognize_frame(frame: &CapturedFrame, lang_tag: &str) -> Result<Vec<OcrL
         return Ok(vec![]);
     }
 
+    // Upscale 2x so small or stylized game fonts are recognized cleanly by WinRT OCR
+    let upscaled = upscale_bgra_2x(frame);
+    let target_frame = &upscaled;
+
     let engine = if lang_tag.is_empty() || lang_tag.eq_ignore_ascii_case("auto") {
         OcrEngine::TryCreateFromUserProfileLanguages()
             .map_err(|e| format!("Failed to initialize WinRT OCR from user profile: {e}"))?
@@ -200,7 +219,7 @@ pub fn recognize_frame(frame: &CapturedFrame, lang_tag: &str) -> Result<Vec<OcrL
 
     let writer = DataWriter::new().map_err(|e| format!("DataWriter::new failed: {e}"))?;
     writer
-        .WriteBytes(&frame.bgra)
+        .WriteBytes(&target_frame.bgra)
         .map_err(|e| format!("DataWriter::WriteBytes failed: {e}"))?;
     let buffer = writer
         .DetachBuffer()
@@ -209,8 +228,8 @@ pub fn recognize_frame(frame: &CapturedFrame, lang_tag: &str) -> Result<Vec<OcrL
     let bitmap = SoftwareBitmap::CreateCopyFromBuffer(
         &buffer,
         BitmapPixelFormat::Bgra8,
-        frame.width as i32,
-        frame.height as i32,
+        target_frame.width as i32,
+        target_frame.height as i32,
     )
     .map_err(|e| format!("SoftwareBitmap::CreateCopyFromBuffer failed: {e}"))?;
 
@@ -222,8 +241,8 @@ pub fn recognize_frame(frame: &CapturedFrame, lang_tag: &str) -> Result<Vec<OcrL
 
     let lines = result.Lines().map_err(|e| format!("OCR Lines failed: {e}"))?;
     let line_count = lines.Size().unwrap_or(0);
-    let fw = frame.width as f64;
-    let fh = frame.height as f64;
+    let fw = target_frame.width as f64;
+    let fh = target_frame.height as f64;
 
     let mut out = Vec::with_capacity(line_count as usize);
     for idx in 0..line_count {

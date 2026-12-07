@@ -41,6 +41,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     show_original: false,
     text_shadow: true,
     max_width_px: 720,
+    seamless_replace: true,
   },
 };
 
@@ -191,7 +192,7 @@ let mockHistory: HistoryItem[] = [
 
 export const api = {
   async getAppVersion(): Promise<string> {
-    if (!isTauriRuntime()) return "0.2.3";
+    if (!isTauriRuntime()) return "0.2.4";
     return invoke("get_app_version");
   },
   async getSettings(): Promise<AppSettings> {

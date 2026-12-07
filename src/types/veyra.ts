@@ -51,6 +51,7 @@ export interface OverlayStyle {
   show_original: boolean;
   text_shadow: boolean;
   max_width_px: number;
+  seamless_replace?: boolean;
 }
 
 export interface HotkeyConfig {
@@ -98,6 +99,8 @@ export interface TranslatedBlock {
   latency_ms: number;
   timestamp_ms: number;
   engine_used?: string;
+  bg_color?: string | null;
+  fg_color?: string | null;
 }
 
 export interface TranslationBatchEvent {

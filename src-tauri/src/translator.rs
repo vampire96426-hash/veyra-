@@ -1,6 +1,8 @@
 use crate::models::{AppSettings, GlossaryEntry, TranslateEngine};
+use crate::ocr::clean_ocr_text;
 use reqwest::Client;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -12,6 +14,7 @@ struct CachedEdgeToken {
 pub struct TranslatorClient {
     http: Client,
     edge_token: Mutex<Option<CachedEdgeToken>>,
+    cooldowns: Mutex<HashMap<&'static str, Instant>>,
 }
 
 pub struct TranslationOutput {
@@ -23,12 +26,29 @@ impl TranslatorClient {
     pub fn new() -> Self {
         let http = Client::builder()
             .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-            .timeout(Duration::from_secs(4))
+            .connect_timeout(Duration::from_millis(1800))
+            .timeout(Duration::from_millis(3800))
             .build()
             .unwrap_or_else(|_| Client::new());
         Self {
             http,
             edge_token: Mutex::new(None),
+            cooldowns: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn is_in_cooldown(&self, engine: &'static str) -> bool {
+        if let Ok(guard) = self.cooldowns.lock() {
+            if let Some(until) = guard.get(engine) {
+                return Instant::now() < *until;
+            }
+        }
+        false
+    }
+
+    fn mark_cooldown(&self, engine: &'static str) {
+        if let Ok(mut guard) = self.cooldowns.lock() {
+            guard.insert(engine, Instant::now() + Duration::from_secs(300));
         }
     }
 
@@ -41,7 +61,8 @@ impl TranslatorClient {
         glossary: &[GlossaryEntry],
         context_lines: &[String],
     ) -> Result<TranslationOutput, String> {
-        let clean = text.trim();
+        let clean = clean_ocr_text(text);
+        let clean = clean.as_str();
         if clean.is_empty() {
             return Ok(TranslationOutput {
                 text: String::new(),
@@ -244,59 +265,106 @@ impl TranslatorClient {
         })
     }
 
-    /// Automatic resilient cascade across free engines (zero API keys required)
+    /// Automatic resilient cascade across free engines with 5-min failure cooldowns
+    /// so dead/429 endpoints never slow down subsequent lines.
     async fn translate_smart_auto(
         &self,
         text: &str,
         source_lang: &str,
         target_lang: &str,
     ) -> Result<TranslationOutput, String> {
-        let mut errors = Vec::new();
+        let mut tried = Vec::new();
 
-        if let Ok(t) = self.translate_google_free(text, source_lang, target_lang).await {
+        if !self.is_in_cooldown("GoogleClients5") {
+            match self.translate_google_clients5(text, source_lang, target_lang).await {
+                Ok(t) => {
+                    return Ok(TranslationOutput {
+                        text: t,
+                        engine_used: "Google".to_string(),
+                    })
+                }
+                Err(_) => {
+                    self.mark_cooldown("GoogleClients5");
+                    tried.push("GoogleClients5");
+                }
+            }
+        }
+
+        if !self.is_in_cooldown("GoogleGtx") {
+            match self.translate_google_gtx(text, source_lang, target_lang).await {
+                Ok(t) => {
+                    return Ok(TranslationOutput {
+                        text: t,
+                        engine_used: "Google".to_string(),
+                    })
+                }
+                Err(_) => {
+                    self.mark_cooldown("GoogleGtx");
+                    tried.push("GoogleGtx");
+                }
+            }
+        }
+
+        if !self.is_in_cooldown("MyMemory") {
+            match self.translate_mymemory(text, source_lang, target_lang).await {
+                Ok(t) => {
+                    return Ok(TranslationOutput {
+                        text: t,
+                        engine_used: "MyMemory".to_string(),
+                    })
+                }
+                Err(_) => {
+                    self.mark_cooldown("MyMemory");
+                    tried.push("MyMemory");
+                }
+            }
+        }
+
+        if !self.is_in_cooldown("Yandex") {
+            match self.translate_yandex_free(text, source_lang, target_lang).await {
+                Ok(t) => {
+                    return Ok(TranslationOutput {
+                        text: t,
+                        engine_used: "Yandex".to_string(),
+                    })
+                }
+                Err(_) => {
+                    self.mark_cooldown("Yandex");
+                    tried.push("Yandex");
+                }
+            }
+        }
+
+        if !self.is_in_cooldown("Bing") {
+            match self.translate_bing_free(text, source_lang, target_lang).await {
+                Ok(t) => {
+                    return Ok(TranslationOutput {
+                        text: t,
+                        engine_used: "Bing".to_string(),
+                    })
+                }
+                Err(_) => {
+                    self.mark_cooldown("Bing");
+                    tried.push("Bing");
+                }
+            }
+        }
+
+        // Last resort: force GoogleClients5 + MyMemory ignoring cooldown
+        if let Ok(t) = self.translate_google_clients5(text, source_lang, target_lang).await {
             return Ok(TranslationOutput {
                 text: t,
                 engine_used: "Google".to_string(),
             });
-        } else {
-            errors.push("Google");
         }
-
-        if let Ok(t) = self.translate_bing_free(text, source_lang, target_lang).await {
-            return Ok(TranslationOutput {
-                text: t,
-                engine_used: "Bing".to_string(),
-            });
-        } else {
-            errors.push("Bing");
-        }
-
-        if let Ok(t) = self.translate_yandex_free(text, source_lang, target_lang).await {
-            return Ok(TranslationOutput {
-                text: t,
-                engine_used: "Yandex".to_string(),
-            });
-        } else {
-            errors.push("Yandex");
-        }
-
-        if let Ok(t) = self.translate_lingva_free(text, source_lang, target_lang).await {
-            return Ok(TranslationOutput {
-                text: t,
-                engine_used: "Lingva".to_string(),
-            });
-        } else {
-            errors.push("Lingva");
-        }
-
         match self.translate_mymemory(text, source_lang, target_lang).await {
             Ok(t) => Ok(TranslationOutput {
                 text: t,
                 engine_used: "MyMemory".to_string(),
             }),
             Err(e) => Err(format!(
-                "Все бесплатные движки недоступны ({}): {e}",
-                errors.join(", ")
+                "Движки перевода временно недоступны ({}): {e}",
+                tried.join(", ")
             )),
         }
     }
@@ -455,6 +523,63 @@ impl TranslatorClient {
     }
 
     async fn translate_google_free(
+        &self,
+        text: &str,
+        source_lang: &str,
+        target_lang: &str,
+    ) -> Result<String, String> {
+        if let Ok(t) = self.translate_google_clients5(text, source_lang, target_lang).await {
+            return Ok(t);
+        }
+        self.translate_google_gtx(text, source_lang, target_lang).await
+    }
+
+    async fn translate_google_clients5(
+        &self,
+        text: &str,
+        source_lang: &str,
+        target_lang: &str,
+    ) -> Result<String, String> {
+        let sl = normalize_lang_code(source_lang, true);
+        let tl = normalize_lang_code(target_lang, false);
+        let url = format!(
+            "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl={}&tl={}&q={}",
+            urlencoding::encode(&sl),
+            urlencoding::encode(&tl),
+            urlencoding::encode(text)
+        );
+        let resp = self
+            .http
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| format!("Google Clients5 error: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Google Clients5 HTTP {}", resp.status()));
+        }
+        let json: Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("Google Clients5 JSON error: {e}"))?;
+
+        if let Some(arr) = json.as_array() {
+            if let Some(s) = arr.first().and_then(|v| v.as_str()) {
+                if !s.trim().is_empty() {
+                    return Ok(s.to_string());
+                }
+            }
+            if let Some(inner) = arr.first().and_then(|v| v.as_array()) {
+                if let Some(s) = inner.first().and_then(|v| v.as_str()) {
+                    if !s.trim().is_empty() {
+                        return Ok(s.to_string());
+                    }
+                }
+            }
+        }
+        Err("Google Clients5 returned empty text".to_string())
+    }
+
+    async fn translate_google_gtx(
         &self,
         text: &str,
         source_lang: &str,

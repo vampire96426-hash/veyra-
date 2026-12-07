@@ -44,7 +44,7 @@ const NAV_ITEMS: Array<{ id: TabId; label: string; icon: typeof Activity }> = [
 
 export function DashboardView() {
   const [tab, setTab] = useState<TabId>("live");
-  const [appVersion, setAppVersion] = useState("0.2.3");
+  const [appVersion, setAppVersion] = useState("0.2.4");
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [profiles, setProfiles] = useState<GameProfile[]>([]);
   const [windows, setWindows] = useState<WindowInfo[]>([]);
@@ -70,7 +70,7 @@ export function DashboardView() {
         api.getCacheCount(),
       ]);
 
-      const ver = results[0].status === "fulfilled" ? results[0].value : "0.2.2";
+      const ver = results[0].status === "fulfilled" ? results[0].value : "0.2.4";
       const s =
         results[1].status === "fulfilled"
           ? results[1].value

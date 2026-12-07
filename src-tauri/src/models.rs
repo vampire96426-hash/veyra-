@@ -69,6 +69,8 @@ pub struct OverlayStyle {
     pub show_original: bool,
     pub text_shadow: bool,
     pub max_width_px: u32,
+    #[serde(default = "default_true")]
+    pub seamless_replace: bool,
 }
 
 impl Default for OverlayStyle {
@@ -81,6 +83,7 @@ impl Default for OverlayStyle {
             show_original: false,
             text_shadow: true,
             max_width_px: 720,
+            seamless_replace: true,
         }
     }
 }
@@ -176,6 +179,10 @@ pub struct TranslatedBlock {
     pub timestamp_ms: u64,
     #[serde(default)]
     pub engine_used: String,
+    #[serde(default)]
+    pub bg_color: Option<String>,
+    #[serde(default)]
+    pub fg_color: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

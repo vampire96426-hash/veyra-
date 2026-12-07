@@ -340,7 +340,18 @@ export function SettingsPanel({ settings, onSaveSettings }: SettingsPanelProps) 
               ))}
             </div>
 
-            <div className="flex items-center gap-4 text-xs text-slate-300">
+            <div className="flex flex-wrap items-center gap-4 text-xs text-slate-300">
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  id="style-seamless-replace"
+                  name="style_seamless_replace"
+                  type="checkbox"
+                  checked={settings.style.seamless_replace !== false}
+                  onChange={(e) => updateStyle({ seamless_replace: e.target.checked })}
+                  className="accent-indigo-500"
+                />
+                Нативная замена текста (стиль Lookupper)
+              </label>
               <label className="flex items-center gap-1.5 cursor-pointer">
                 <input
                   id="style-show-original"
