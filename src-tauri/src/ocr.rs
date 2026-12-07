@@ -23,9 +23,18 @@ fn contains_cjk_or_hangul(s: &str) -> bool {
     })
 }
 
+fn is_ascii_vowel(c: char) -> bool {
+    matches!(c.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u' | 'y')
+}
+
 /// Detects corrupted OCR artifacts where Cyrillic or UI icons were misread by an English OCR model
-/// (e.g. "6b1CTPb1i", "CTaoT", "KJI1toaei").
+/// (e.g. "6b1CTPb1i", "Tpee", "OHa", "BCé", "cepÆæ", "Uoey'MeHT", "cnmn").
 fn looks_like_ocr_gibberish(s: &str) -> bool {
+    // English game text does not contain non-ASCII Latin ligatures/diacritics like æ, Æ, é, œ
+    if s.chars().any(|c| c.is_alphabetic() && !c.is_ascii_alphabetic()) {
+        return true;
+    }
+
     let words: Vec<&str> = s.split_whitespace().collect();
     if words.is_empty() {
         return true;
@@ -35,27 +44,42 @@ fn looks_like_ocr_gibberish(s: &str) -> bool {
     let mut alpha_words = 0usize;
 
     for w in &words {
-        let trimmed = w.trim_matches(|c: char| !c.is_alphanumeric());
+        let trimmed = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'');
         if trimmed.chars().count() < 2 {
             continue;
         }
-        let has_alpha = trimmed.chars().any(|c| c.is_alphabetic());
+        let has_alpha = trimmed.chars().any(|c| c.is_ascii_alphabetic());
         if !has_alpha {
             continue;
         }
         alpha_words += 1;
 
         let has_digit = trimmed.chars().any(|c| c.is_ascii_digit());
+        let lower_count = trimmed.chars().filter(|c| c.is_ascii_lowercase()).count();
+        let upper_count = trimmed.chars().filter(|c| c.is_ascii_uppercase()).count();
         let upper_inside = trimmed
             .chars()
             .skip(1)
             .filter(|c| c.is_ascii_uppercase())
             .count();
-        let lower_count = trimmed.chars().filter(|c| c.is_ascii_lowercase()).count();
 
-        // Digits embedded inside a word (e.g. "6b1CTPb1i") or weird mixed internal capitals ("CTaoT")
-        if (has_digit && lower_count > 0) || (upper_inside > 0 && lower_count > 0 && upper_inside >= lower_count) {
+        // Digits embedded inside letters (e.g. "6b1CTPb1i", "MecT0", "eu.4")
+        if has_digit && lower_count > 0 {
             suspicious_words += 1;
+            continue;
+        }
+
+        // Mixed internal capitals typical of Cyrillic-as-Latin OCR ("OHa", "BCé", "nonHOM", "Uoey'MeHT")
+        if upper_inside > 0 && lower_count > 0 && (upper_count >= 2 || trimmed.contains('\'')) {
+            suspicious_words += 1;
+            continue;
+        }
+
+        // Consonant-only 4+ letter tokens like "cnmn", "ecnvl", "strng" (unless all-caps acronym)
+        let letters_only: String = trimmed.chars().filter(|c| c.is_ascii_alphabetic()).collect();
+        if letters_only.len() >= 4 && lower_count > 0 && !letters_only.chars().any(is_ascii_vowel) {
+            suspicious_words += 1;
+            continue;
         }
     }
 
@@ -63,14 +87,14 @@ fn looks_like_ocr_gibberish(s: &str) -> bool {
         return true;
     }
 
-    // Reject if >= half of alphabetic words look like OCR noise
-    suspicious_words * 2 >= alpha_words && suspicious_words >= 1
+    // Reject if >= 35% of alphabetic words look like OCR noise
+    suspicious_words * 3 >= alpha_words && suspicious_words >= 1
 }
 
 /// Filters out OS numbers, already-translated Russian UI, and OCR noise.
 pub fn is_meaningful_game_text(text: &str, source_lang: &str, target_lang: &str) -> bool {
     let trimmed = text.trim();
-    if trimmed.chars().count() < 3 {
+    if trimmed.chars().count() < 4 {
         return false;
     }
 
@@ -87,10 +111,10 @@ pub fn is_meaningful_game_text(text: &str, source_lang: &str, target_lang: &str)
 
     let ascii_letters = trimmed.chars().filter(|c| c.is_ascii_alphabetic()).count();
     let total_non_ws = trimmed.chars().filter(|c| !c.is_whitespace()).count();
-    if total_non_ws == 0 || ascii_letters < 2 {
+    if total_non_ws == 0 || ascii_letters < 3 {
         return false;
     }
-    if (ascii_letters as f64 / total_non_ws as f64) < 0.45 {
+    if (ascii_letters as f64 / total_non_ws as f64) < 0.50 {
         return false;
     }
 
@@ -267,8 +291,12 @@ mod tests {
     fn filters_cyrillic_and_ocr_gibberish() {
         assert!(!is_meaningful_game_text("Привет мир", "en-US", "ru"));
         assert!(!is_meaningful_game_text("6b1CTPb1i CTaoT", "en-US", "ru"));
+        assert!(!is_meaningful_game_text("Veyra B Tpee, ecnvl OHa eu.4é", "en-US", "ru"));
+        assert!(!is_meaningful_game_text("nonHOM cepÆæ cnmN BCé", "en-US", "ru"));
+        assert!(!is_meaningful_game_text("Bapanmp Uoey'MeHT MicrosoftTM", "en-US", "ru"));
         assert!(!is_meaningful_game_text("604 КБ", "en-US", "ru"));
         assert!(is_meaningful_game_text("Press [E] to open chest", "en-US", "ru"));
+        assert!(is_meaningful_game_text("Preview is not available for this file", "en-US", "ru"));
         assert!(is_meaningful_game_text("エル・プサイ・コングルゥ", "ja", "ru"));
     }
 

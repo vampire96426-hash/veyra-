@@ -23,7 +23,7 @@ impl TranslatorClient {
     pub fn new() -> Self {
         let http = Client::builder()
             .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-            .timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(4))
             .build()
             .unwrap_or_else(|_| Client::new());
         Self {

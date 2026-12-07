@@ -191,7 +191,7 @@ let mockHistory: HistoryItem[] = [
 
 export const api = {
   async getAppVersion(): Promise<string> {
-    if (!isTauriRuntime()) return "0.2.2";
+    if (!isTauriRuntime()) return "0.2.3";
     return invoke("get_app_version");
   },
   async getSettings(): Promise<AppSettings> {

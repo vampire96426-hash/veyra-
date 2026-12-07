@@ -44,7 +44,7 @@ const NAV_ITEMS: Array<{ id: TabId; label: string; icon: typeof Activity }> = [
 
 export function DashboardView() {
   const [tab, setTab] = useState<TabId>("live");
-  const [appVersion, setAppVersion] = useState("0.2.2");
+  const [appVersion, setAppVersion] = useState("0.2.3");
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [profiles, setProfiles] = useState<GameProfile[]>([]);
   const [windows, setWindows] = useState<WindowInfo[]>([]);

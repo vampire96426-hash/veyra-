@@ -122,12 +122,30 @@ mod win_impl {
         matches!(
             lower.as_str(),
             "veyra-overlay-translator.exe"
+                | "explorer.exe"
                 | "textinputhost.exe"
                 | "shellexperiencehost.exe"
                 | "searchhost.exe"
                 | "startmenuexperiencehost.exe"
                 | "applicationframehost.exe"
         )
+    }
+
+    pub fn is_desktop_or_shell_foreground() -> bool {
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.0.is_null() {
+            return true;
+        }
+        let exe = process_exe_name(hwnd).to_lowercase();
+        exe.is_empty()
+            || matches!(
+                exe.as_str(),
+                "explorer.exe"
+                    | "veyra-overlay-translator.exe"
+                    | "searchhost.exe"
+                    | "shellexperiencehost.exe"
+                    | "startmenuexperiencehost.exe"
+            )
     }
 
     fn extract_window_info(hwnd: HWND) -> Option<WindowInfo> {
@@ -306,6 +324,9 @@ mod win_impl {
     pub fn exclude_window_from_capture(_hwnd_val: isize) -> bool {
         false
     }
+    pub fn is_desktop_or_shell_foreground() -> bool {
+        false
+    }
     pub fn list_windows() -> Vec<WindowInfo> {
         vec![]
     }
@@ -333,5 +354,5 @@ mod win_impl {
 
 pub use win_impl::{
     capture_screen_region, exclude_window_from_capture, get_cursor_pos, get_foreground_window_info,
-    get_primary_screen_size, get_window_rect_by_hwnd, list_windows,
+    get_primary_screen_size, get_window_rect_by_hwnd, is_desktop_or_shell_foreground, list_windows,
 };

@@ -1,6 +1,7 @@
 use crate::capture::{
     capture_screen_region, exclude_window_from_capture, frame_diff_ratio, get_cursor_pos,
     get_foreground_window_info, get_primary_screen_size, get_window_rect_by_hwnd,
+    is_desktop_or_shell_foreground,
 };
 use crate::models::{
     AppSettings, DisplayMode, GameProfile, PipelineStatus, TranslatedBlock,
@@ -174,6 +175,18 @@ pub async fn run_capture_cycle(
         let hwnd_opt = state.runtime.lock().ok().and_then(|r| r.target_hwnd);
         if let Some(win) = hwnd_opt.and_then(get_window_rect_by_hwnd) {
             (win.x, win.y, win.width, win.height, win.title)
+        } else if !is_lens && is_desktop_or_shell_foreground() {
+            // Never translate Windows Desktop icons / taskbar / Veyra itself, and clear stale AR cards
+            let _ = app.emit(
+                "translation-batch",
+                &TranslationBatchEvent {
+                    profile_id: settings.active_profile_id.clone(),
+                    display_mode: DisplayMode::Ar,
+                    blocks: vec![],
+                    is_lens: false,
+                },
+            );
+            return Ok(());
         } else if settings.auto_detect_game {
             if let Some(fg) = get_foreground_window_info() {
                 (fg.x, fg.y, fg.width, fg.height, fg.title)
@@ -272,23 +285,40 @@ pub async fn run_capture_cycle(
         match profile.display_mode {
             DisplayMode::Ar => {
                 let grouped = merge_ar_lines(valid_lines);
-                for (idx, line) in grouped.into_iter().take(10).enumerate() {
-                    let block = translate_and_record(
-                        state,
-                        &settings,
-                        &profile,
-                        &game_title,
-                        &format!("{}-{}", roi.id, idx),
-                        &roi.id,
-                        &line.text,
-                        roi.x + line.x * roi.width,
-                        roi.y + line.y * roi.height,
-                        line.width * roi.width,
-                        line.height * roi.height,
-                        None,
-                    )
-                    .await?;
-                    out_blocks.push(block);
+                let mut join_set = tokio::task::JoinSet::new();
+                for (idx, line) in grouped.into_iter().take(8).enumerate() {
+                    let st = state.clone();
+                    let set_clone = settings.clone();
+                    let prof_clone = profile.clone();
+                    let title_clone = game_title.clone();
+                    let id = format!("{}-{}", roi.id, idx);
+                    let roi_id = roi.id.clone();
+                    let rx = roi.x + line.x * roi.width;
+                    let ry = roi.y + line.y * roi.height;
+                    let rw = line.width * roi.width;
+                    let rh = line.height * roi.height;
+                    join_set.spawn(async move {
+                        translate_and_record(
+                            &st,
+                            &set_clone,
+                            &prof_clone,
+                            &title_clone,
+                            &id,
+                            &roi_id,
+                            &line.text,
+                            rx,
+                            ry,
+                            rw,
+                            rh,
+                            None,
+                        )
+                        .await
+                    });
+                }
+                while let Some(res) = join_set.join_next().await {
+                    if let Ok(Ok(block)) = res {
+                        out_blocks.push(block);
+                    }
                 }
             }
             DisplayMode::Dock | DisplayMode::Lens => {
